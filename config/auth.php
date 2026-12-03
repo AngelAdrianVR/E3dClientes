@@ -62,7 +62,7 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            'model' => App\Models\CompanyBranch::class,
+            'model' => App\Models\Branch::class,
         ],
 
         // 'users' => [

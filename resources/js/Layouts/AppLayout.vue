@@ -1,310 +1,208 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { Head, Link, router } from '@inertiajs/vue3';
-import ApplicationMark from '@/Components/ApplicationMark.vue';
-import Banner from '@/Components/Banner.vue';
-import Dropdown from '@/Components/Dropdown.vue';
-import DropdownLink from '@/Components/DropdownLink.vue';
-import NavLink from '@/Components/NavLink.vue';
-import ResponsiveNavLink from '@/Components/ResponsiveNavLink.vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { ElNotification } from 'element-plus';
 import SideNav from '@/Components/MyComponents/SideNav.vue';
-import ThemeToggleSwitch from "@/Components/MyComponents/ThemeToggleSwitch.vue";
 
 defineProps({
     title: String,
 });
 
-const showingNavigationDropdown = ref(false);
-const isDarkMode = ref(localStorage.getItem('darkMode') === 'true');// Obtener el estado del modo nocturno desde el localStorage
-const darkModeSwitch = ref(localStorage.getItem('darkMode') === 'true');// Obtener el estado del modo nocturno desde el localStorage
+const page = usePage();
+const user = computed(() => page.props.auth?.user);
+const flash = computed(() => page.props.flash ?? {});
 
-const switchToTeam = (team) => {
-    router.put(route('current-team.update'), {
-        team_id: team.id,
-    }, {
-        preserveState: false,
-    });
+const mobileOpen = ref(false);
+const userMenuOpen = ref(false);
+const userMenu = ref(null);
+const isDarkMode = ref(localStorage.getItem('darkMode') === 'true');
+
+const applyTheme = () => {
+    document.documentElement.classList.toggle('dark', isDarkMode.value);
+};
+
+const toggleDarkMode = () => {
+    isDarkMode.value = !isDarkMode.value;
+    localStorage.setItem('darkMode', isDarkMode.value);
+    applyTheme();
 };
 
 const logout = () => {
     router.post(route('logout'));
 };
 
-const toggleDarkMode = () => {
-    isDarkMode.value = !isDarkMode.value;
-    darkModeSwitch.value = isDarkMode.value;
-    localStorage.setItem('darkMode', isDarkMode.value); // Guardar el estado en localStorage+
-    document.documentElement.classList.toggle('dark', isDarkMode.value);
+const closeOnOutsideClick = (event) => {
+    if (userMenu.value && !userMenu.value.contains(event.target)) {
+        userMenuOpen.value = false;
+    }
 };
 
-onMounted(() => {  
-  document.documentElement.classList.toggle('dark', isDarkMode.value);
+watch(flash, (value) => {
+    if (value?.success) {
+        ElNotification({ title: 'Listo', message: value.success, type: 'success', duration: 4200 });
+    }
+
+    if (value?.error) {
+        ElNotification({ title: 'Ocurrió un error', message: value.error, type: 'error', duration: 5000 });
+    }
+}, { deep: true, immediate: true });
+
+watch(mobileOpen, (open) => {
+    document.body.style.overflow = open ? 'hidden' : '';
+});
+
+onMounted(() => {
+    applyTheme();
+    document.addEventListener('click', closeOnOutsideClick);
+});
+
+onUnmounted(() => {
+    document.removeEventListener('click', closeOnOutsideClick);
+    document.body.style.overflow = '';
 });
 </script>
 
 <template>
-    <div>
+    <div class="min-h-screen bg-[#f4f6fb] text-slate-800 transition-colors dark:bg-[#080c15] dark:text-slate-100">
         <Head :title="title" />
 
-        <Banner />
-
-        <div class="overflow-hidden h-screen bg-white dark:bg-[#151515] lg:flex w-full selection:bg-blue-100 selection:text-black">
-            <!-- sidenav -->
-            <aside class="hidden lg:block w-auto">
+        <div class="flex min-h-screen">
+            <!-- sidebar escritorio -->
+            <aside class="hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen print:hidden">
                 <SideNav />
             </aside>
-            <main class="lg:w-full">
-                <nav class="bg-white dark:bg-[#151515] border-b border-gray-200">
-                    <!-- Primary Navigation Menu -->
-                    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <div class="flex justify-between h-10">
-                            <span></span>
-                            <div class="hidden lg:flex sm:items-center sm:ms-6">
-                                <div class="ms-3 relative">
-                                    <!-- Teams Dropdown -->
-                                    <Dropdown v-if="$page.props.jetstream.hasTeamFeatures" align="right" width="60">
-                                        <template #trigger>
-                                            <span class="inline-flex rounded-md">
-                                                <button type="button" class="inline-flex items-center px-3 py-2 border border-transparent text-sm leading-4 font-medium rounded-md text-gray-500 bg-white hover:text-gray-700 focus:outline-none focus:bg-gray-50 active:bg-gray-50 transition ease-in-out duration-150">
-                                                    {{ $page.props.auth.user.current_team.name }}
 
-                                                    <svg class="ms-2 -me-0.5 h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 15L12 18.75 15.75 15m-7.5-6L12 5.25 15.75 9" />
-                                                    </svg>
-                                                </button>
-                                            </span>
-                                        </template>
-
-                                        <template #content>
-                                            <div class="w-60">
-                                                <!-- Team Management -->
-                                                <div class="block px-4 py-2 text-xs text-gray-400">
-                                                    Manage Team
-                                                </div>
-
-                                                <!-- Team Settings -->
-                                                <DropdownLink :href="route('teams.show', $page.props.auth.user.current_team)">
-                                                    Team Settings
-                                                </DropdownLink>
-
-                                                <DropdownLink v-if="$page.props.jetstream.canCreateTeams" :href="route('teams.create')">
-                                                    Create New Team
-                                                </DropdownLink>
-
-                                                <!-- Team Switcher -->
-                                                <template v-if="$page.props.auth.user.all_teams.length > 1">
-                                                    <div class="border-t border-gray-200" />
-
-                                                    <div class="block px-4 py-2 text-xs text-gray-400">
-                                                        Switch Teams
-                                                    </div>
-
-                                                    <template v-for="team in $page.props.auth.user.all_teams" :key="team.id">
-                                                        <form @submit.prevent="switchToTeam(team)">
-                                                            <DropdownLink as="button">
-                                                                <div class="flex items-center">
-                                                                    <svg v-if="team.id == $page.props.auth.user.current_team_id" class="me-2 h-5 w-5 text-green-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                                    </svg>
-
-                                                                    <div>{{ team.name }}</div>
-                                                                </div>
-                                                            </DropdownLink>
-                                                        </form>
-                                                    </template>
-                                                </template>
-                                            </div>
-                                        </template>
-                                    </Dropdown>
-                                </div>
-
-                                <!-- Settings Dropdown -->
-                                <div class="ms-3 relative">
-                                    <Dropdown align="right" width="48">
-                                        <template #trigger>
-                                            <button v-if="$page.props.jetstream.managesProfilePhotos" class="flex text-sm border-2 border-transparent rounded-full focus:outline-none focus:border-gray-300 transition">
-                                                <img class="h-8 w-8 rounded-full object-cover" :src="$page.props.auth.user.profile_photo_url" :alt="$page.props.auth.user.name">
-                                            </button>
-
-                                            <span v-else class="inline-flex rounded-md">
-                                                <button type="button" class="inline-flex items-center px-3 py-2 border border-transparent text-sm leading-4 font-medium rounded-md text-gray-500 bg-white hover:text-gray-700 focus:outline-none focus:bg-gray-50 active:bg-gray-50 transition ease-in-out duration-150">
-                                                    {{ $page.props.auth.user.name }}
-
-                                                    <svg class="ms-2 -me-0.5 h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
-                                                    </svg>
-                                                </button>
-                                            </span>
-                                        </template>
-
-                                        <template #content>
-                                            <!-- Account Management -->
-                                            <div class="block px-4 py-2 text-xs text-gray-400">
-                                                Opciondes de usuario
-                                            </div>
-
-                                            <DropdownLink :href="route('profile.show')">
-                                                Perfil
-                                            </DropdownLink>
-
-                                            <DropdownLink v-if="$page.props.jetstream.hasApiFeatures" :href="route('api-tokens.index')">
-                                                API Tokens
-                                            </DropdownLink>
-
-                                            <div class="border-t border-gray-200" />
-
-                                            <!-- Authentication -->
-                                            <form @submit.prevent="logout">
-                                                <DropdownLink as="button">
-                                                    Cerrar sesión
-                                                </DropdownLink>
-                                            </form>
-                                        </template>
-                                    </Dropdown>
-                                </div>
-
-                                <!-- Dark mode toggle -->
-                                <div class="ml-7">
-                                    <ThemeToggleSwitch v-model="darkModeSwitch" @update:modelValue="toggleDarkMode" />
-                                </div>
-                            </div>
-
-                            <!-- Hamburger -->
-                            <div class="-me-2 flex items-center lg:hidden">
-                                <!-- <label @click="showingNavigationDropdown = !showingNavigationDropdown" class="btn btn-circle swap swap-rotate">
-                                    <span :class="{'icon-[tabler--menu-2] swap-off': !showingNavigationDropdown}"></span>
-                                    <span :class="{'icon-[tabler--x] swap-on': showingNavigationDropdown}"></span>
-                                </label> -->
-
-                                <!-- Dark mode toggle -->
-                                <div class="ml-7">
-                                    <ThemeToggleSwitch v-model="darkModeSwitch" @update:modelValue="toggleDarkMode" />
-                                </div>
-                                
-                                <button class="inline-flex items-center justify-center p-2 rounded-md text-gray-400 hover:text-gray-500 hover:bg-gray-100 focus:outline-none focus:bg-gray-100 focus:text-gray-500 transition duration-150 ease-in-out" @click="showingNavigationDropdown = ! showingNavigationDropdown">
-                                    <svg
-                                        class="h-6 w-6"
-                                        stroke="currentColor"
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path
-                                            :class="{'hidden': showingNavigationDropdown, 'inline-flex': ! showingNavigationDropdown }"
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M4 6h16M4 12h16M4 18h16"
-                                        />
-                                        <path
-                                            :class="{'hidden': ! showingNavigationDropdown, 'inline-flex': showingNavigationDropdown }"
-                                            stroke-linecap="round"
-                                            stroke-linejoin="round"
-                                            stroke-width="2"
-                                            d="M6 18L18 6M6 6l12 12"
-                                        />
-                                    </svg>
-                                </button>
-                            </div>
-                        </div>
+            <!-- drawer móvil -->
+            <transition
+                enter-active-class="transition duration-200 ease-out"
+                enter-from-class="opacity-0"
+                leave-active-class="transition duration-150 ease-in"
+                leave-to-class="opacity-0"
+            >
+                <div v-if="mobileOpen" class="fixed inset-0 z-40 lg:hidden">
+                    <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" @click="mobileOpen = false"></div>
+                    <div class="drawer-panel absolute inset-y-0 left-0 w-[280px] overflow-y-auto bg-[#0b1020] shadow-2xl">
+                        <SideNav mobile @navigate="mobileOpen = false" />
                     </div>
-
-                    <!-- Responsive Navigation Menu -->
-                    <div :class="{'block': showingNavigationDropdown, 'hidden': ! showingNavigationDropdown}" class="lg:hidden">
-                        <div class="pt-2 pb-3 space-y-1">
-                            <ResponsiveNavLink :href="route('dashboard')" :active="route().current('dashboard')">
-                                Panel de inicio
-                            </ResponsiveNavLink>
-                            <ResponsiveNavLink :href="route('catalog-product-company.index')" :active="route().current('catalog-product-company.*')">
-                                Productos
-                            </ResponsiveNavLink>
-                            <ResponsiveNavLink :href="route('quotes.index')" :active="route().current('quotes.*')">
-                                Cotizaciones
-                            </ResponsiveNavLink>
-                            <ResponsiveNavLink :href="route('designs.index')" :active="route().current('designs.*')">
-                                Diseños
-                            </ResponsiveNavLink>
-                        </div>
-
-                        <!-- Responsive Settings Options -->
-                        <div class="pt-4 pb-1 border-t border-gray-200">
-                            <div class="flex items-center px-4">
-                                <div v-if="$page.props.jetstream.managesProfilePhotos" class="shrink-0 me-3">
-                                    <img class="h-10 w-10 rounded-full object-cover" :src="$page.props.auth.user.profile_photo_url" :alt="$page.props.auth.user.name">
-                                </div>
-
-                                <div>
-                                    <div class="font-medium text-base text-gray-800">
-                                        {{ $page.props.auth.user.name }}
-                                    </div>
-                                    <div class="font-medium text-sm text-gray-500">
-                                        {{ $page.props.auth.user.email }}
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="mt-3 space-y-1">
-                                <ResponsiveNavLink :href="route('profile.show')" :active="route().current('profile.show')">
-                                    Perfil
-                                </ResponsiveNavLink>
-
-                                <ResponsiveNavLink v-if="$page.props.jetstream.hasApiFeatures" :href="route('api-tokens.index')" :active="route().current('api-tokens.index')">
-                                    API Tokens
-                                </ResponsiveNavLink>
-
-                                <!-- Authentication -->
-                                <form method="POST" @submit.prevent="logout">
-                                    <ResponsiveNavLink as="button">
-                                        Cerrar sesión
-                                    </ResponsiveNavLink>
-                                </form>
-
-                                <!-- Team Management -->
-                                <template v-if="$page.props.jetstream.hasTeamFeatures">
-                                    <div class="border-t border-gray-200" />
-
-                                    <div class="block px-4 py-2 text-xs text-gray-400">
-                                        Manage Team
-                                    </div>
-
-                                    <!-- Team Settings -->
-                                    <ResponsiveNavLink :href="route('teams.show', $page.props.auth.user.current_team)" :active="route().current('teams.show')">
-                                        Team Settings
-                                    </ResponsiveNavLink>
-
-                                    <ResponsiveNavLink v-if="$page.props.jetstream.canCreateTeams" :href="route('teams.create')" :active="route().current('teams.create')">
-                                        Create New Team
-                                    </ResponsiveNavLink>
-
-                                    <!-- Team Switcher -->
-                                    <template v-if="$page.props.auth.user.all_teams.length > 1">
-                                        <div class="border-t border-gray-200" />
-
-                                        <div class="block px-4 py-2 text-xs text-gray-400">
-                                            Switch Teams
-                                        </div>
-
-                                        <template v-for="team in $page.props.auth.user.all_teams" :key="team.id">
-                                            <form @submit.prevent="switchToTeam(team)">
-                                                <ResponsiveNavLink as="button">
-                                                    <div class="flex items-center">
-                                                        <svg v-if="team.id == $page.props.auth.user.current_team_id" class="me-2 h-5 w-5 text-green-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                                                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                                        </svg>
-                                                        <div>{{ team.name }}</div>
-                                                    </div>
-                                                </ResponsiveNavLink>
-                                            </form>
-                                        </template>
-                                    </template>
-                                </template>
-                            </div>
-                        </div>
-                    </div>
-                </nav>
-                <div class="overflow-y-auto h-[calc(100vh-2.6rem)]">
-                    <slot />
                 </div>
-            </main>
+            </transition>
+
+            <div class="flex min-w-0 flex-1 flex-col">
+                <!-- topbar -->
+                <header class="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl dark:border-white/[0.06] dark:bg-[#0b1020]/80 print:hidden">
+                    <div class="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
+                        <button
+                            type="button"
+                            class="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:text-slate-900 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 lg:hidden"
+                            aria-label="Abrir menú"
+                            @click.stop="mobileOpen = true"
+                        >
+                            <i class="fa-solid fa-bars-staggered"></i>
+                        </button>
+
+                        <div class="min-w-0">
+                            <p class="truncate text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400 dark:text-slate-500">
+                                Portal de clientes
+                            </p>
+                            <h1 class="truncate text-base font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-lg">
+                                {{ title ?? 'Panel' }}
+                            </h1>
+                        </div>
+
+                        <div class="ml-auto flex items-center gap-2 sm:gap-3">
+                            <button
+                                type="button"
+                                class="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-slate-300 hover:text-slate-900 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white"
+                                :aria-label="isDarkMode ? 'Activar modo claro' : 'Activar modo oscuro'"
+                                @click="toggleDarkMode"
+                            >
+                                <i :class="isDarkMode ? 'fa-regular fa-sun' : 'fa-regular fa-moon'"></i>
+                            </button>
+
+                            <div ref="userMenu" class="relative">
+                                <button
+                                    type="button"
+                                    class="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white py-1.5 pl-1.5 pr-2.5 transition hover:border-slate-300 dark:border-white/10 dark:bg-white/5 dark:hover:border-white/20"
+                                    @click.stop="userMenuOpen = !userMenuOpen"
+                                >
+                                    <span class="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#d90537] to-[#8c0324] text-[11px] font-black text-white">
+                                        {{ user?.initials ?? 'CL' }}
+                                    </span>
+                                    <span class="hidden text-left sm:block">
+                                        <span class="block max-w-[160px] truncate text-xs font-bold text-slate-800 dark:text-white">{{ user?.name }}</span>
+                                        <span class="block text-[10px] text-slate-400 dark:text-slate-500">
+                                            Cliente {{ user?.client_number ?? user?.id }}
+                                        </span>
+                                    </span>
+                                    <i class="fa-solid fa-chevron-down text-[9px] text-slate-400"></i>
+                                </button>
+
+                                <transition
+                                    enter-active-class="transition duration-150 ease-out"
+                                    enter-from-class="opacity-0 -translate-y-1"
+                                    leave-active-class="transition duration-100 ease-in"
+                                    leave-to-class="opacity-0 -translate-y-1"
+                                >
+                                    <div
+                                        v-if="userMenuOpen"
+                                        class="absolute right-0 mt-2 w-60 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/10 dark:border-white/10 dark:bg-[#101626] dark:shadow-black/40"
+                                    >
+                                        <div class="border-b border-slate-100 px-4 py-3 dark:border-white/5">
+                                            <p class="text-xs font-bold text-slate-800 dark:text-white">{{ user?.name }}</p>
+                                            <p class="mt-0.5 text-[11px] text-slate-400">
+                                                Cliente {{ user?.client_number ?? user?.id }}
+                                            </p>
+                                        </div>
+                                        <Link
+                                            :href="route('catalog-product-company.index')"
+                                            class="flex items-center gap-3 px-4 py-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-white/5"
+                                            @click="userMenuOpen = false"
+                                        >
+                                            <i class="fa-solid fa-box-open w-4 text-slate-400"></i>
+                                            Mis productos
+                                        </Link>
+                                        <button
+                                            type="button"
+                                            class="flex w-full items-center gap-3 border-t border-slate-100 px-4 py-2.5 text-left text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:border-white/5 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                                            @click="logout"
+                                        >
+                                            <i class="fa-solid fa-arrow-right-from-bracket w-4"></i>
+                                            Cerrar sesión
+                                        </button>
+                                    </div>
+                                </transition>
+                            </div>
+                        </div>
+                    </div>
+                </header>
+
+                <main class="flex-1">
+                    <div class="page-enter">
+                        <slot />
+                    </div>
+                </main>
+
+                <footer class="px-6 py-5 text-center text-[10px] uppercase tracking-[0.22em] text-slate-300 dark:text-slate-600 print:hidden">
+                    Emblems 3D · Portal de clientes
+                </footer>
+            </div>
         </div>
     </div>
 </template>
+
+<style scoped>
+.drawer-panel {
+    animation: drawer-in .22s cubic-bezier(.2, .9, .3, 1) both;
+}
+.page-enter {
+    animation: page-in .35s ease both;
+}
+@keyframes drawer-in {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(0); }
+}
+@keyframes page-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+</style>

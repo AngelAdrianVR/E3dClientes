@@ -16,7 +16,7 @@ export default {
     theme: {
         extend: {
             fontFamily: {
-                sans: ['Figtree', ...defaultTheme.fontFamily.sans],
+                sans: ['Manrope', 'Figtree', ...defaultTheme.fontFamily.sans],
             },
             colors: {
                 primary: '#D90537',

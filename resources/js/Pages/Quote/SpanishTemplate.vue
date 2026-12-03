@@ -1,540 +1,500 @@
+<script setup>
+import { computed, ref } from 'vue';
+import { Link, router } from '@inertiajs/vue3';
+import { ElNotification } from 'element-plus';
+import axios from 'axios';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import StatusBadge from '@/Components/MyComponents/StatusBadge.vue';
+import SignatureModal from '@/Components/MyComponents/SignatureModal.vue';
+import { formatDate, formatDateTime, formatMoney } from '@/utils/format';
+
+const props = defineProps({
+    quote: { type: Object, required: true },
+});
+
+const selectedIds = ref(props.quote.products.map((item) => item.id));
+const signatureError = ref(false);
+const acceptModal = ref(false);
+const processing = ref(false);
+const modalError = ref(null);
+
+const rejectModal = ref(false);
+const rejectionReason = ref('');
+const rejectProcessing = ref(false);
+const rejectError = ref(null);
+
+const currency = computed(() => props.quote.currency ?? 'MXN');
+const isPending = computed(() => props.quote.can_respond);
+const showApprovedTotal = computed(() => props.quote.is_accepted);
+
+const selectedProducts = computed(() => props.quote.products.filter((item) => selectedIds.value.includes(item.id)));
+
+const selectedSubtotal = computed(() => selectedProducts.value.reduce((total, item) => total + item.line_total, 0));
+const selectedTotal = computed(() => selectedSubtotal.value + props.quote.totals.freight + props.quote.totals.tooling);
+
+const allSelected = computed(() => selectedIds.value.length === props.quote.products.length);
+
+const toggleProduct = (id) => {
+    if (!isPending.value) {
+        return;
+    }
+
+    selectedIds.value = selectedIds.value.includes(id)
+        ? selectedIds.value.filter((item) => item !== id)
+        : [...selectedIds.value, id];
+};
+
+const toggleAll = () => {
+    selectedIds.value = allSelected.value ? [] : props.quote.products.map((item) => item.id);
+};
+
+const openAccept = () => {
+    if (!selectedIds.value.length) {
+        ElNotification({ title: 'Selecciona productos', message: 'Debes elegir al menos un producto para autorizar.', type: 'warning' });
+        return;
+    }
+
+    modalError.value = null;
+    acceptModal.value = true;
+};
+
+const submitAccept = async ({ file, signatureId, approvedIds }) => {
+    processing.value = true;
+    modalError.value = null;
+
+    const formData = new FormData();
+    formData.append('_method', 'put');
+
+    if (file) {
+        formData.append('signature', file);
+    }
+
+    if (signatureId) {
+        formData.append('signature_id', signatureId);
+    }
+
+    approvedIds.forEach((id) => formData.append('approved_products[]', id));
+
+    try {
+        await axios.post(route('quotes.acepted', props.quote.id), formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+
+        ElNotification({ title: 'Cotización aceptada', message: `${props.quote.folio} quedó autorizada.`, type: 'success' });
+        acceptModal.value = false;
+        router.reload({ preserveScroll: true });
+    } catch (error) {
+        modalError.value = error.response?.data?.message
+            || Object.values(error.response?.data?.errors ?? {})?.[0]?.[0]
+            || 'No se pudo autorizar la cotización.';
+    } finally {
+        processing.value = false;
+    }
+};
+
+const submitReject = async () => {
+    rejectProcessing.value = true;
+    rejectError.value = null;
+
+    try {
+        await axios.put(route('quotes.reject', props.quote.id), {
+            rejection_reason: rejectionReason.value,
+        });
+
+        ElNotification({ title: 'Cotización rechazada', message: props.quote.folio, type: 'info' });
+        rejectModal.value = false;
+        router.reload({ preserveScroll: true });
+    } catch (error) {
+        rejectError.value = error.response?.data?.message
+            || Object.values(error.response?.data?.errors ?? {})?.[0]?.[0]
+            || 'Indica un motivo de al menos 5 caracteres.';
+    } finally {
+        rejectProcessing.value = false;
+    }
+};
+
+const print = () => window.print();
+</script>
+
 <template>
-    <div>
-        <!-- tarjeta de pago anticipado -->
-        <figure
-            v-if="quote.data.early_payment_discount"
-            v-show="showEarlyPaymentAd"
-            class="absolute top-1/3 left-1/3 w-[500px] lg:w-[700px] z-20
-                    transition-all duration-500 ease-linear"
-            :class="{ 'opacity-90': showEarlyPaymentAd, 'opacity-0': !showEarlyPaymentAd }"
-            >
-            <svg @click="showEarlyPaymentAd = false" xmlns="http://www.w3.org/2000/svg" fill="none"
-                viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"
-                class="cursor-pointer z-10 size-7 absolute top-4 right-5 text-white">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
-            </svg>
-            <p class="text-gray-800 text-xl text-center font-bold absolute top-14">
-                PAGA ESTA COTIZACIÓN POR ADELANTADO Y RECIBE UN {{ quote.data.discount }}% DE DESCUENTO EXCLUSIVO
-            </p>
-            <img draggable="false" src="@/../../public/images/earlyPaymentAd.webp" alt="">
-        </figure>
-
-        <!-- seccion de cotizacione -->
-        <section>
-            <Head :title="quote.data.folio" />
-            <!-- logo -->
-            <div class="text-center">
-                <ApplicationLogo class="h-auto w-3/12 inline-block" />
-            </div>
-            
-            <!-- boton de descuento de pago anticipado -->
-            <figure v-if="quote.data.early_payment_discount && !quote.data.early_paid_at" class="ml-3 md:ml-16 my-2 w-[370px] relative">
-                <svg class="absolute top-3 left-3" width="16" height="19" viewBox="0 0 16 19" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M7.15527 0C9.57271 0.953908 11.3524 2.23003 12.2705 7.08301C12.6323 7.25786 13.0912 6.56184 13.9756 5.11523C18.2995 13.5451 15.0251 18.2319 10.4346 18.3633H5.97461C2.30572 18.3633 -0.842483 14.5589 0.203125 8.52539C1.11282 9.8512 1.48847 9.99154 2.04004 9.70605C0.85957 5.11534 8.598 4.06604 7.15527 0ZM10.5732 6.05664C10.3949 5.99143 10.1997 6.06337 10.1035 6.21875L10.0684 6.29102C9.30024 8.39053 8.70097 10.0296 8.10156 11.668L6.13379 17.0459C6.05912 17.25 6.16407 17.4761 6.36816 17.5508C6.54675 17.616 6.74192 17.5436 6.83789 17.3877L6.87305 17.3164C7.64129 15.2165 8.24131 13.5771 8.84082 11.9385L10.8076 6.56055C10.8817 6.35675 10.7769 6.13129 10.5732 6.05664ZM10.7002 12.0654C9.68635 12.0656 8.86447 12.8885 8.86426 13.9023C8.86438 14.9163 9.6863 15.7381 10.7002 15.7383C11.7141 15.7381 12.537 14.9163 12.5371 13.9023C12.5369 12.8885 11.714 12.0656 10.7002 12.0654ZM10.7002 12.8525C11.2794 12.8528 11.7498 13.3231 11.75 13.9023C11.7499 14.4816 11.2795 14.951 10.7002 14.9512C10.1209 14.951 9.65149 14.4816 9.65137 13.9023C9.65158 13.3231 10.121 12.8528 10.7002 12.8525ZM6.50293 7.60645C5.48915 7.60667 4.6673 8.42863 4.66699 9.44238C4.66699 10.4564 5.48897 11.2791 6.50293 11.2793C7.5169 11.2791 8.33984 10.4564 8.33984 9.44238C8.33954 8.42862 7.51671 7.60666 6.50293 7.60645ZM6.50293 8.39355C7.08207 8.39377 7.55243 8.86326 7.55273 9.44238C7.55273 10.0218 7.08226 10.492 6.50293 10.4922C5.9236 10.492 5.4541 10.0218 5.4541 9.44238C5.45441 8.86326 5.92379 8.39378 6.50293 8.39355Z" fill="#BC0B0B"/>
-                </svg>
-                <button class="flex items-center justify-center absolute top-[8px] right-3 bg-[#F2F2F2] rounded-full size-7 cursor-default">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-3 text-black">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 19.5 15-15m0 0H8.25m11.25 0v11.25" />
-                    </svg>
-                </button>
-                <p class="text-[#005660] absolute left-12 top-2 text-xs text-center">PAGA ESTA COTIZACIÓN POR ADELANTADO <br> Y RECIBE UN {{ quote.data.discount }}% DE DESCUENTO EXCLUSIVO</p>
-                <img draggable="false" class="w-[370px] h-12" src="@/../../public/images/earlyPaymentButton.webp" alt="">
-            </figure>   
-
-            <!-- descuento por pago anticipado aplicado -->
-            <div v-else-if="quote.data.early_payment_discount" class="my-2 flex items-center gap-3 p-4 rounded-xl bg-green-100 border border-green-300 text-green-800 shadow-md max-w-lg mx-auto mt-6">
-                <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 flex-shrink-0 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                </svg>
-                <p class="text-sm font-semibold">
-                    ¡Descuento por pago anticipado del {{ quote.data.discount }}% aplicado correctamente!
-                </p>
-            </div>
-
-
-            <div class="text-xs">
-                <!-- header -->
-                <div>
-                    <p class="flex items-center justify-end ml-auto font-bold mr-6 text-xs text-gray-300 dark:text-white">
-                        Guadalajara, Jalisco {{ quote.data.created_at }}
-                    </p>
-                    <p class="w-11/12 text-lg mx-auto font-bold text-gray-300 dark:text-white">
-                        {{ quote.data.companyBranch?.name }}
-                    </p>
-                    <p class="w-11/12 mx-auto font-bold mt-2 text-gray-300 dark:text-white">
-                        Estimado(a) {{ quote.data.receiver }} - {{ quote.data.department }}
-                    </p>
-                    <p class="w-11/12 mx-auto my-2 pb-2 text-gray-300 dark:text-white">
-                        Por medio de la presente reciba un cordial saludo y a su vez le proporciono la cotización que
-                        nos
-                        solicitó,
-                        con base en la plática sostenida con ustedes y sabiendo de sus condiciones del producto a
-                        aplicar:
-                    </p>
-                </div>
-
-                <!-- table -->
-                <table class="rounded-t-lg m-2 w-11/12 mx-auto bg-gray-300 dark:bg-gray-600 text-gray-800 dark:text-white" style="font-size: 10.2px;">
-                    <thead>
-                        <tr class="text-left border-b-2 border-gray-400">
-                            <th class="px-2 py-1 w-10">Aprobados</th>
-                            <th class="px-2 py-1">Concepto</th>
-                            <th class="px-2 py-1">Notas</th>
-                            <th class="px-2 py-1">$ unitario</th>
-                            <th class="px-2 py-1">Unidades</th>
-                            <th class="px-2 py-1 text-right">Total sin IVA</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="(item, index) in quote.data.products" :key="index" class="text-gray-700 uppercase"
-                            :class="approvedProducts?.includes(item.id) ? 'bg-green-200 dark:bg-green-400' : 'bg-gray-200'">
-                            <td class="px-2 py-px">
-                                <input type="checkbox" :value="item.id" v-model="approvedProducts"
-                                    :disabled="quote.data.quote_acepted"
-                                    class="size-4 text-green-600 bg-gray-100 border-gray-400 rounded-sm focus:ring-green-500 dark:focus:ring-green-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600 disabled:cursor-not-allowed disabled:opacity-75">
-                            </td>
-                            <td class="px-2 py-px">{{ item?.name }}</td>
-                            <td class="px-2 py-px">{{ item?.pivot.notes ?? '--' }}</td>
-                            <td class="px-2 py-px">{{ item?.pivot.price.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
-                                }} {{ quote.data.currency }}</td>
-                            <td class="px-2 py-px">{{ item?.pivot.quantity.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,
-                                ",") }} {{ item.measure_unit }}</td>
-                            <td class="px-2 py-px text-right">{{ (item.pivot.quantity *
-                                item.pivot.price).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }} {{
-                                    quote.data.currency }}
-                            </td>
-                        </tr>
-                    </tbody>
-                    <tfoot v-if="approvedProducts?.length > 0">
-                        <tr>
-                            <td class="text-end pr-2 py-px" colspan="6">
-                                TOTAL PRODUCTOS SIN IVA: {{
-                                    calculateApprovedTotal().toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }} {{
-                                    quote.data.currency }}
-                            </td>
-                        </tr>
-                        <tr v-if="!isNaN(quote.data.freight_cost)">
-                            <td class="text-end pr-2 py-px" colspan="6">
-                                COSTO DE FLETE: {{
-                                    parseFloat(quote.data.freight_cost).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }}
-                                {{
-                                    quote.data.currency }}
-                            </td>
-                        </tr>
-                        <tr v-if="!isNaN(quote.data.tooling_cost)">
-                            <td class="text-end pr-2 py-px" colspan="6">
-                                COSTO DE HERRAMENTAL: {{
-                                    parseFloat(quote.data.tooling_cost).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") }}
-                                {{
-                                    quote.data.tooling_currency }}
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class="text-end pr-2 py-px font-bold" colspan="6">
-                                TOTAL SIN IVA: {{
-                                    (
-                                        calculateApprovedTotal() +
-                                        (!isNaN(quote.data.freight_cost) ? parseFloat(quote.data.freight_cost) : 0) +
-                                        (!isNaN(quote.data.tooling_cost) ? parseFloat(quote.data.tooling_cost) : 0)
-                                    ).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
-                                }} {{ quote.data.currency }}
-                            </td>
-                        </tr>
-                    </tfoot>
-                </table>
-
-                <!-- Images -->
-                <div class="w-11/12 mx-auto my-3 grid grid-cols-3 gap-4 ">
-                    <!-- <template v-for="item in quote.data.products" :key="item.id">
-                        <div v-if="item.pivot.show_image" class="bg-gray-200 rounded-t-xl rounded-b-md border" style="font-size: 8px;">
-                            <img class="rounded-t-xl max-h-52 mx-auto" :src="procesarUrlImagen(item.media[0]?.original_url)">
-                            <p class="py-px px-1 uppercase text-gray-600">{{ item?.name }}</p>
-                        </div>
-                    </template> -->
-                    <template v-for="(item, productIndex) in quote.data.products" :key="item.id">
-                        <div v-if="item.pivot.show_image" class="bg-gray-200 dark:bg-gray-500 rounded-t-xl rounded-b-md border"
-                            style="font-size: 8px;">
-                            <img class="rounded-t-xl max-h-52 mx-auto cursor-pointer"
-                                :src="procesarUrlImagen(item.media[currentImages[productIndex]]?.original_url)"
-                                @click="openImageInNewTab(item.media[currentImages[productIndex]]?.original_url)">
-                            <!-- selector de imagen cuando son varias -->
-                            <div v-if="item.media?.length > 1" class="my-3 flex items-center justify-center space-x-3">
-                                <i @click="currentImages[productIndex] = index"
-                                    v-for="(image, index) in item.media?.length" :key="index"
-                                    :class="index == currentImages[productIndex] ? 'text-black' : 'text-white'"
-                                    class="fa-solid fa-circle text-[7px] cursor-pointer"></i>
-                            </div>
-                            <p class="py-px px-1 uppercase text-gray-600 dark:text-white">{{ item.name }}</p>
-                        </div>
-                    </template>
-                </div>
-
-                <div class="flex justify-between items-center mx-10 mt-2">
-                    <!-- goodbyes -->
-                    <p class="my-2 pb-2 text-gray-300 dark:text-white">
-                        Sin más por el momento y en espera de su preferencia,
-                        quedo a sus órdenes para cualquier duda o comentario.
-                        Folio de cotización: <span class="font-bold bg-yellow-100 dark:bg-yellow-900 text-gray-500">{{ quote.data.folio }}</span>
-                    </p>
-                    <!-- signature -->
-                    <div class="mr-7 relative">
-                        <p class="lg:hidden text-gray-500 dark:text-white"> _________________________________ </p>
-                        <p class="hidden lg:block text-gray-500 dark:text-white">Firma de autorización: _________________________________ </p>
-                        <figure class="w-32 absolute right-5 -top-[66px] bg-gray-100 rounded-lg"
-                            v-if="quote.data.signature_media?.length && quote.data.quote_acepted">
-                            <img :src="procesarUrlImagenLocal(quote.data.signature_media[0].original_url)" :draggable="false" class="select-none">
-                        </figure>
-                        <button type="button" v-show="approvedProducts?.length && !quote.data.quote_acepted"
-                            @click="scrollAndOpenDrawer"
-                            class="absolute right-0 -top-12 border border-dashed cursor-pointer border-green-500 text-green-500 rounded-md py-5 px-7"
-                            aria-haspopup="dialog" aria-expanded="false" aria-controls="overlay-end-example"
-                            data-overlay="#overlay-end-example">Agrega tu firma aquí</button>
-                    </div>
-                </div>
-                <!-- Notes -->
-                <div class="w-11/12 mx-auto border border-gray-500 px-3 pb-1 mt-1 rounded-xl text-gray-500 dark:text-gray-400 leading-normal uppercase"
-                    style="font-size: 10.5px;">
-                    <h2 class="text-center font-extrabold">IMPORTANTE <i
-                            class="fas fa-exclamation-circle text-amber-500"></i>
-                    </h2>
-                    <ol class="list-decimal mx-2 mb-2">
-                        <li v-if="quote.data.notes !== '--'" class="font-bold text-blue-500">{{ quote.data.notes }}</li>
-                        <li>PRECIOS ANTES DE IVA</li>
-                        <li>COSTO DE HERRAMENTAL: <span class="font-bold text-blue-500"
-                                :class="quote.data.tooling_cost_stroked ? 'line-through' : ''">{{
-                                    quote.data.tooling_cost }} {{
-                                    quote.data.tooling_currency }}</span></li>
-                        <li>TIEMPO DE ENTREGA PARA LA PRIMER PRODUCCIÓN <span class="font-bold text-blue-500">{{
-                            quote.data.first_production_days }}</span>.
-                            EL TIEMPO CORRE UNA VEZ PAGANDO EL 100% DEL HERRAMENTAL Y EL 50% DE LOS PRODUCTOS.</li>
-                        <li>FLETES Y ACARREOS CORREN POR CUENTA DEL CLIENTE: <span class="font-bold text-blue-500">{{
-                            quote.data.freight_cost }} {{ !isNaN(quote.data.freight_cost) ? quote.data.currency : ''
-                                }}</span></li>
-                        <li>PRECIOS EN <span class="font-bold text-blue-500">{{ quote.data.currency }}</span></li>
-                        <li>COTIZACIÓN VÁLIDA POR 21 DÍAS. EL PRODUCTO ESTÁ SUJETO A LA REVISIÓN DEL DISEÑO FINAL,
-                            PRUEBAS Y
-                            SUBSECUENTE APROBACIÓN</li>
-                    </ol>
-                    PAGOS.- POR TRANSFERENCIA BANCARIA O DEPÓSITO ENVIARSE A MARIBEL@EMBLEMAS3D.COM O
-                    ASISTENTE.DIRECTOR@EMBLEMAS3D.COM <br>
-                    NO SE ACEPTAN PAGOS EN EFECTIVO, TODOS LOS CHEQUES DEBEN USAR NOMBRE DE: EMBLEMS 3D USA
-                    SA DE CV. Y SELLO PARA ABONO EN CUENTA DEL BENEFICIARIO
-                </div>
-                <!-- banks -->
-                <div class="grid grid-cols-2 gap-0 text-xs mt-1 font-semibold" style="font-size: 10px;">
-                    <div class="bg-sky-600 text-white p-1 flex justify-between rounded-l-xl">
-                        <span>BANORTE M.N.</span>
-                        <span>CUENTA: 1180403344</span>
-                        <span>CLABE: 072 320 011804033446</span>
-                    </div>
-                    <div class="bg-red-600 text-white p-1 flex justify-between rounded-r-xl">
-                        <span>BANORTE USD</span>
-                        <span>CUENTA: 1181103856</span>
-                        <span>CLABE: 072 320 011811038560</span>
-                    </div>
-                </div>
-                <!-- Author -->
-                <div class="mt-1 text-gray-700 dark:text-white flex justify-around" style="font-size: 11px;">
+    <AppLayout :title="quote.folio">
+        <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+            <!-- barra de acciones -->
+            <div class="no-print flex flex-col gap-3 rounded-3xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-white/[0.07] dark:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex items-center gap-3">
+                    <Link
+                        :href="route('quotes.index')"
+                        class="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-500 transition hover:text-slate-900 dark:border-white/10 dark:text-slate-400 dark:hover:text-white"
+                        aria-label="Volver"
+                    >
+                        <i class="fa-solid fa-arrow-left"></i>
+                    </Link>
                     <div>
-                        Creado por: {{ quote.data.user?.name }} &nbsp;&nbsp;
-                        Tel: {{ quote.data.user?.employee_properties?.phone }} &nbsp;&nbsp;
-                        correo: {{ quote.data.user?.email }} &nbsp;&nbsp;
-                    </div>
-                    <div>
-                        Autorizado por:
-                        <span v-if="quote.data.authorized_user_name != 'No autorizado'" class="text-green-600">{{
-                            quote.data.authorized_user_name }}</span>
-                        <!-- No authorized Banner -->
-                        <span v-else class="text-amber-500">Sin autorización</span>
-
-                        <div v-if="quote.data.authorized_user_name == 'No autorizado'"
-                            class="absolute left-28 top-1/3 text-red-700 text-5xl border-4 border-red-700 p-6">
-                            <i class="fas fa-exclamation"></i>
-                            <span class="ml-2">SIN AUTORIZACIÓN</span>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <p class="text-sm font-black tracking-tight text-slate-900 dark:text-white">{{ quote.folio }}</p>
+                            <StatusBadge :status="quote.status" size="sm" />
                         </div>
-
-                    </div>
-                </div>
-                <!-- footer -->
-                <footer class="text-gray-400 w-11/12 mx-auto mt-3" style="font-size: 11px;">
-                    <div class="grid grid-cols-3 gap-x-4">
-                        <div class="text-center text-sm font-bold">
-                            Especialistas en
-                            Emblemas de alta calidad
-                        </div>
-                        <div>
-                            <i class="fas fa-mobile-alt"></i> 333 46 46 485 <br>
-                            <i class="fas fa-phone-alt"></i> (33) 38 33 82 09
-                        </div>
-                        <div>
-                            <i class="fas fa-globe"></i> www.emblemas<b class="text-sky-600">3</b><b
-                                class="text-red-600">d</b>.com
-                            <br>
-                            <i class="fas fa-envelope"></i> j.sherman@emblemas<b class="text-sky-600">3</b><b
-                                class="text-red-600">d</b>.com
-                        </div>
-                    </div>
-                    <div class="flex">
-                        <p class="mt-3 leading-tight mr-1" style="font-size: 10px;">
-                            Emblemas de alta calidad, somos los mejores fabricantes. Ramo automotríz,
-                            electrodomésticos, electrónica, textíl, calzado, muebles y juguetes.
-                            En división electrónica, somos desarrolladores de tecnología. Conoce
-                            nuestras nuevas memorias USB personalizadas desde el molde, son exclusivos.
-                            En división automotríz somos fabricantes especialistas en emblemas cromados,
-                            porta placas, llaveros, porta documentos, placas de estireno. Lo nuevo,
-                            LLAVERO USB, diseño original y personalizado, todo con molde único para tu
-                            empresa (personalización total y exclusiva).
+                        <p class="mt-0.5 text-[11px] text-slate-400">
+                            {{ formatDateTime(quote.authorized_at) }} · {{ quote.products.length }} producto(s)
                         </p>
-                        <!-- <x-company-shield width="50" /> -->
                     </div>
-                </footer>
-            </div>
-        </section>
+                </div>
 
-        <!-- Sección de firma -->
-        <el-drawer
-            v-model="drawerVisible"
-            title="Firma de aprobación"
-            direction="rtl"
-            :size="drawerSize"
-        >
-            <!-- Contenido del drawer -->
-            <div>
-                <p class="text-sm text-gray-600">
-                    Por favor, revisa la cotización detenidamente y selecciona el/los productos
-                    que deseas y si todo esta correcto, aprueba.
-                    De lo contrario, puedes rechazar y especificar el motivo.
-                </p>
-                <el-radio-group v-model="responseOptions" class="mt-10">
-                    <el-radio-button label="Dibujar firma" />
-                    <el-radio-button label="Subir imagen" />
-                </el-radio-group>
-                <!-- Dibujar -->
-                <div v-show="responseOptions === 'Dibujar firma'" class="mt-4 mb-7">
-                    <CanvasDraw 
-                        :saveDrawUrl="'quotes-store-signature'" 
-                        :width="328" 
-                        :height="200" 
-                        ref="canvasDraw" 
-                        :itemId="quote.data.id" 
-                        :approvedProducts="approvedProducts"
-                    />
-                </div>
-                <!-- Firma guardada -->
-                <div v-show="responseOptions === 'Subir imagen'" class="mt-4">
-                    <InputSignature :saveSignatureUrl="'quotes-store-signature'" :itemId="quote.data.id"
-                        :approvedProducts="approvedProducts" ref="InputSignature" />
-                </div>
-                <div v-if="quote.data.rejected_razon" class="mt-3">
-                    <p class="text-primary text-center bg-red-100 rounded-md">Rechazado</p>
-                    <p class="text-sm mt-2">
-                        <b>Motivo: &nbsp;</b>
-                        <span> {{ quote.data.rejected_razon }} </span>
-                    </p>
-                </div>
-            </div>
-            <div class="mt-5 space-x-3 justify-end flex">
-                <button v-if="!quote.data.rejected_razon" @click="drawerVisible = false; rejectQuoteModal = true" type="button"
-                    class="btn btn-soft bg-primary text-white hover:bg-primary">
-                    Rechazar
-                </button>
-                <div class="tooltip">
-                    <button @click="sendApproval" type="button"
-                        class="btn btn-soft bg-green-700 text-white hover:bg-green-700">
-                        <span v-if="$refs.canvasDraw?.loading || $refs.InputSignature?.loading" class="loading loading-spinner"></span>
-                        Aprobar
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[11px] font-bold text-slate-600 transition hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
+                        @click="print"
+                    >
+                        <i class="fa-solid fa-print"></i>
+                        Imprimir / PDF
                     </button>
-                    <!-- Boton con condicionales de deshabilitación -->
-                    <!-- <button @click="sendApproval" type="button"
-                        class="btn btn-soft bg-green-700 text-white hover:bg-green-700"
-                        :disabled="$refs.canvasDraw?.loading || $refs.InputSignature?.loading || (!$refs.canvasDraw?.lineas.length > 0 && !$refs.InputSignature?.signature)">
-                        <span v-if="$refs.canvasDraw?.loading || $refs.InputSignature?.loading" class="loading loading-spinner"></span>
-                        Aprobar
-                    </button> -->
-                    <span class="tooltip-content tooltip-shown:opacity-100 tooltip-shown:visible" role="tooltip">
-                        <span class="tooltip-body py-2">
-                            Al hacer clic, se usará la firma registrada para aprobar la cotización.
-                        </span>
+
+                    <template v-if="isPending">
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-300"
+                            @click="rejectModal = true"
+                        >
+                            <i class="fa-solid fa-xmark"></i>
+                            Rechazar
+                        </button>
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-700 px-4 py-2 text-[11px] font-bold text-white shadow-md shadow-emerald-600/20 transition hover:brightness-110"
+                            @click="openAccept"
+                        >
+                            <i class="fa-solid fa-signature"></i>
+                            Firmar y aceptar
+                        </button>
+                    </template>
+
+                    <span v-else-if="quote.is_accepted" class="inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-300">
+                        <i class="fa-solid fa-circle-check"></i>
+                        Autorizada {{ quote.responded_at ? formatDate(quote.responded_at) : '' }}
+                    </span>
+                    <span v-else class="inline-flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-600 dark:bg-rose-400/10 dark:text-rose-300">
+                        <i class="fa-solid fa-circle-xmark"></i>
+                        Rechazada
                     </span>
                 </div>
             </div>
-        </el-drawer>
-    </div>
 
-    <Modal :show="rejectQuoteModal" @close="rejectQuoteModal = false" max-width="lg">
-        <div class="p-5 relative">
-            <h2 class="font-bold">Formulario de rechazo de la cotización</h2>
-            <i @click="rejectQuoteModal = false"
-                class="fa-solid fa-xmark w-5 h-5 rounded-full flex items-center justify-center absolute right-3 top-3 hover:text-red-600"></i>
-            <p class="text-sm text-gray-600">Ayúdanos a mejorar nuestro servicio proporcionándonos comentarios sobre por
-                qué
-                estás rechazando la cotización</p>
-            <form class="mt-5 mb-2" @submit.prevent="rejectQuote">
-                <div class="mt-3">
-                    <InputLabel value="Motivo de rechazo*" class="ml-3 mb-1" />
-                    <el-input v-model="rejected_razon" :autosize="{ minRows: 3, maxRows: 5 }" type="textarea"
-                        :maxlength="300" show-word-limit clearable />
+            <div v-if="quote.is_rejected && quote.rejection_reason" class="no-print mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3 text-xs text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-300">
+                <b>Motivo del rechazo:</b> {{ quote.rejection_reason }}
+            </div>
+
+            <!-- aviso pronto pago -->
+            <div
+                v-if="quote.has_early_payment_discount"
+                class="no-print mt-4 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50 px-5 py-4 dark:border-emerald-400/20 dark:from-emerald-400/10 dark:to-teal-400/5 sm:flex-row sm:items-center sm:justify-between"
+            >
+                <div class="flex items-center gap-3">
+                    <div class="grid h-10 w-10 place-items-center rounded-xl bg-emerald-500 text-white shadow-lg shadow-emerald-500/25">
+                        <i class="fa-solid fa-fire-flame-curved"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-bold text-emerald-800 dark:text-emerald-200">
+                            {{ quote.early_paid_at ? 'Descuento por pronto pago aplicado' : `Ahorra ${quote.discount_percent}% pagando por adelantado` }}
+                        </p>
+                        <p class="text-[11px] text-emerald-700/60 dark:text-emerald-200/50">
+                            Beneficio exclusivo sobre esta cotización.
+                        </p>
+                    </div>
                 </div>
-                <div class="flex justify-end space-x-2 mt-3">
-                    <button @click="rejectQuoteModal = false; rejected_razon = null" type="button"
-                        class="btn btn-soft btn-secondary" :disabled="loading">
-                        Cancelar
-                    </button>
-                    <button class="btn btn-soft bg-primary text-white hover:bg-primary"
-                        :disabled="loading">
-                        <span v-if="loading" class="loading loading-spinner"></span>
-                        Enviar
-                    </button>
+                <span class="text-2xl font-black text-emerald-600 dark:text-emerald-300">-{{ quote.discount_percent }}%</span>
+            </div>
+
+            <!-- documento -->
+            <article class="quote-paper mt-5 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/[0.04] dark:border-white/[0.07] dark:bg-[#0f1422]">
+                <div class="h-1.5 w-full bg-gradient-to-r from-[#d90537] via-[#ff6b88] to-[#0355b5]"></div>
+
+                <div class="p-6 sm:p-9">
+                    <header class="flex flex-col gap-6 border-b border-slate-100 pb-7 dark:border-white/[0.06] sm:flex-row sm:items-start sm:justify-between">
+                        <div class="flex items-center gap-4">
+                            <img src="@/../../public/images/logo.png" alt="Emblems 3D" class="h-12 w-auto" />
+                        </div>
+                        <div class="text-left sm:text-right">
+                            <p class="text-[10px] font-bold uppercase tracking-[0.26em] text-slate-400">Cotización</p>
+                            <p class="mt-1 text-xl font-black tracking-tight text-slate-900 dark:text-white">{{ quote.folio }}</p>
+                            <p class="mt-1 text-[11px] text-slate-400">Guadalajara, Jalisco · {{ formatDate(quote.created_at) }}</p>
+                            <p v-if="quote.version > 1" class="text-[11px] text-slate-400">Versión {{ quote.version }}</p>
+                        </div>
+                    </header>
+
+                    <section class="mt-6 grid gap-5 sm:grid-cols-2">
+                        <div class="rounded-2xl bg-slate-50 p-5 dark:bg-white/[0.03]">
+                            <p class="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Cliente</p>
+                            <p class="mt-1.5 text-sm font-extrabold text-slate-900 dark:text-white">{{ quote.branch?.name ?? '—' }}</p>
+                            <p v-if="quote.branch?.client_number" class="text-[11px] text-slate-400">Cliente {{ quote.branch.client_number }}</p>
+                            <p class="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                                <span class="font-semibold">Atención:</span> {{ quote.receiver || '—' }}
+                                <span v-if="quote.department"> · {{ quote.department }}</span>
+                            </p>
+                        </div>
+
+                        <div class="rounded-2xl bg-slate-50 p-5 dark:bg-white/[0.03]">
+                            <p class="text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Asesor comercial</p>
+                            <p class="mt-1.5 text-sm font-extrabold text-slate-900 dark:text-white">{{ quote.seller?.name ?? 'Emblems 3D' }}</p>
+                            <p v-if="quote.seller?.email" class="text-[11px] text-slate-400">{{ quote.seller.email }}</p>
+                            <p class="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                                Por medio de la presente reciba un cordial saludo y la cotización solicitada, con base en las condiciones del producto a aplicar.
+                            </p>
+                        </div>
+                    </section>
+
+                    <!-- tabla -->
+                    <section class="mt-7">
+                        <div class="mb-2 flex items-center justify-between">
+                            <p class="text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">Detalle de productos</p>
+                            <button
+                                v-if="isPending"
+                                type="button"
+                                class="text-[11px] font-bold text-[#0355b5] hover:underline dark:text-sky-400"
+                                @click="toggleAll"
+                            >
+                                {{ allSelected ? 'Quitar todos' : 'Seleccionar todos' }}
+                            </button>
+                        </div>
+
+                        <div class="overflow-x-auto rounded-2xl border border-slate-200 dark:border-white/[0.08]">
+                            <table class="min-w-full text-left text-[11px]">
+                                <thead class="bg-slate-50 text-[9px] uppercase tracking-wider text-slate-400 dark:bg-white/[0.04]">
+                                    <tr>
+                                        <th v-if="isPending" class="w-10 px-3 py-3"></th>
+                                        <th class="px-3 py-3 font-bold">Concepto</th>
+                                        <th class="px-3 py-3 font-bold">Notas</th>
+                                        <th class="px-3 py-3 text-right font-bold">P. unitario</th>
+                                        <th class="px-3 py-3 text-right font-bold">Cantidad</th>
+                                        <th class="px-3 py-3 text-right font-bold">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                                    <tr
+                                        v-for="item in quote.products"
+                                        :key="item.id"
+                                        class="transition"
+                                        :class="selectedIds.includes(item.id) ? 'bg-emerald-50/40 dark:bg-emerald-400/[0.04]' : ''"
+                                    >
+                                        <td v-if="isPending" class="px-3 py-3">
+                                            <input
+                                                type="checkbox"
+                                                class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                                :checked="selectedIds.includes(item.id)"
+                                                @change="toggleProduct(item.id)"
+                                            />
+                                        </td>
+                                        <td class="px-3 py-3">
+                                            <p class="font-bold text-slate-800 dark:text-slate-100">{{ item.name }}</p>
+                                            <p class="mt-0.5 text-[10px] text-slate-400">
+                                                {{ item.code }}
+                                                <span v-if="item.measure_unit"> · {{ item.measure_unit }}</span>
+                                            </p>
+                                            <span
+                                                v-if="!isPending"
+                                                class="mt-1 inline-flex rounded-full px-2 py-0.5 text-[9px] font-bold uppercase"
+                                                :class="item.approval_status === 'Aprobado'
+                                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300'
+                                                    : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'"
+                                            >
+                                                {{ item.approval_status }}
+                                            </span>
+                                        </td>
+                                        <td class="max-w-[220px] px-3 py-3 text-[10px] text-slate-500 dark:text-slate-400">{{ item.notes || '—' }}</td>
+                                        <td class="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-700 dark:text-slate-200">{{ formatMoney(item.price, currency) }}</td>
+                                        <td class="whitespace-nowrap px-3 py-3 text-right text-slate-600 dark:text-slate-300">{{ item.quantity }}</td>
+                                        <td class="whitespace-nowrap px-3 py-3 text-right font-bold text-slate-900 dark:text-white">{{ formatMoney(item.line_total, currency) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    <!-- totales -->
+                    <section class="mt-6 grid gap-5 sm:grid-cols-2">
+                        <div class="space-y-3">
+                            <div v-if="quote.notes" class="rounded-2xl border border-slate-200 p-4 text-[11px] leading-relaxed text-slate-600 dark:border-white/10 dark:text-slate-300">
+                                <p class="mb-1 text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Notas</p>
+                                {{ quote.notes }}
+                            </div>
+
+                            <div class="rounded-2xl border border-slate-200 p-4 text-[10px] leading-relaxed text-slate-500 dark:border-white/10 dark:text-slate-400">
+                                <p class="mb-2 text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Condiciones</p>
+                                <ul class="space-y-1.5">
+                                    <li><i class="fa-solid fa-check mr-1.5 text-emerald-500"></i>Precios antes de IVA.</li>
+                                    <li><i class="fa-solid fa-check mr-1.5 text-emerald-500"></i>{{ quote.validity || 'Cotización válida por 21 días.' }}</li>
+                                    <li><i class="fa-solid fa-check mr-1.5 text-emerald-500"></i>Entrega de primera producción: <b>{{ quote.first_production_days || 'por confirmar' }}</b>.</li>
+                                    <li><i class="fa-solid fa-check mr-1.5 text-emerald-500"></i>Flete: <b>{{ quote.freight_option }}</b>.</li>
+                                    <li v-if="quote.payment_terms_notice"><i class="fa-solid fa-check mr-1.5 text-emerald-500"></i>{{ quote.payment_terms_notice }}</li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        <div class="rounded-2xl bg-slate-900 p-5 text-white dark:bg-white/[0.05]">
+                            <dl class="space-y-2.5 text-[11px]">
+                                <div class="flex items-center justify-between">
+                                    <dt class="text-white/50">Subtotal seleccionado</dt>
+                                    <dd class="font-semibold">{{ formatMoney(isPending ? selectedSubtotal : (showApprovedTotal ? quote.totals.approved_subtotal : quote.totals.subtotal), currency) }}</dd>
+                                </div>
+                                <div v-if="quote.totals.freight > 0" class="flex items-center justify-between">
+                                    <dt class="text-white/50">Flete</dt>
+                                    <dd class="font-semibold">
+                                        <span :class="{ 'line-through opacity-40': quote.freight_cost_stroked }">{{ formatMoney(quote.totals.freight, currency) }}</span>
+                                    </dd>
+                                </div>
+                                <div v-if="quote.totals.tooling > 0" class="flex items-center justify-between">
+                                    <dt class="text-white/50">Herramental</dt>
+                                    <dd class="font-semibold">
+                                        <span :class="{ 'line-through opacity-40': quote.tooling_cost_stroked }">{{ formatMoney(quote.totals.tooling, currency) }}</span>
+                                    </dd>
+                                </div>
+                                <div class="border-t border-white/10 pt-3">
+                                    <div class="flex items-end justify-between">
+                                        <dt class="text-[10px] font-bold uppercase tracking-[0.16em] text-white/50">Total sin IVA</dt>
+                                        <dd class="text-2xl font-black">{{ formatMoney(isPending ? selectedTotal : (showApprovedTotal ? quote.totals.approved_total : quote.totals.total), currency) }}</dd>
+                                    </div>
+                                    <p class="mt-1 text-right text-[9px] text-white/30">IVA no incluido</p>
+                                </div>
+                            </dl>
+                        </div>
+                    </section>
+
+                    <!-- imágenes -->
+                    <section v-if="quote.products.some((item) => item.image && item.show_image)" class="mt-7">
+                        <p class="mb-2 text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">Referencias visuales</p>
+                        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <figure
+                                v-for="item in quote.products.filter((product) => product.image && product.show_image)"
+                                :key="`img-${item.id}`"
+                                class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-white/[0.03]"
+                            >
+                                <a :href="item.image" target="_blank" rel="noopener">
+                                    <img :src="item.image" :alt="item.name" class="h-32 w-full object-contain p-2" loading="lazy" />
+                                </a>
+                                <figcaption class="truncate border-t border-slate-200 px-3 py-1.5 text-[9px] font-semibold text-slate-500 dark:border-white/10 dark:text-slate-400">
+                                    {{ item.name }}
+                                </figcaption>
+                            </figure>
+                        </div>
+                    </section>
+
+                    <!-- firma -->
+                    <section class="mt-9 flex flex-col gap-6 border-t border-slate-100 pt-6 dark:border-white/[0.06] sm:flex-row sm:items-end sm:justify-between">
+                        <div class="max-w-md text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                            <p>
+                                Sin más por el momento, quedamos a sus órdenes para cualquier duda o comentario.
+                            </p>
+                            <p class="mt-2">
+                                Folio: <span class="font-bold text-slate-700 dark:text-slate-200">{{ quote.folio }}</span>
+                            </p>
+                        </div>
+
+                        <div class="relative min-w-[260px] text-center">
+                            <div class="flex h-24 items-end justify-center border-b border-slate-300 dark:border-white/20">
+                                <img v-if="quote.signature_url && !signatureError" :src="quote.signature_url" alt="Firma del cliente" class="max-h-20 object-contain" @error="signatureError = true" />
+                                <span v-else class="pb-2 text-[10px] text-slate-300">Pendiente de firma</span>
+                            </div>
+                            <p class="mt-2 text-[9px] uppercase tracking-[0.2em] text-slate-400">Firma de autorización</p>
+                            <p v-if="quote.responded_at" class="text-[9px] text-slate-400">{{ formatDateTime(quote.responded_at) }}</p>
+                        </div>
+                    </section>
+
+                    <footer class="mt-8 border-t border-slate-100 pt-5 text-[9px] leading-relaxed text-slate-400 dark:border-white/[0.06]">
+                        <div class="grid gap-4 sm:grid-cols-3">
+                            <p class="font-bold text-slate-500 dark:text-slate-300">Especialistas en emblemas de alta calidad.</p>
+                            <div class="space-y-0.5">
+                                <p><i class="fa-solid fa-mobile-screen mr-1.5"></i>333 46 46 485</p>
+                                <p><i class="fa-solid fa-phone mr-1.5"></i>(33) 38 33 82 09</p>
+                            </div>
+                            <div class="space-y-0.5">
+                                <p><i class="fa-solid fa-globe mr-1.5"></i>www.emblemas3d.com</p>
+                                <p><i class="fa-regular fa-envelope mr-1.5"></i>j.sherman@emblemas3d.com</p>
+                            </div>
+                        </div>
+                        <div class="mt-4 grid gap-2 rounded-xl bg-slate-50 p-3 text-[9px] text-slate-500 dark:bg-white/[0.03] dark:text-slate-400 sm:grid-cols-2">
+                            <p><b class="text-slate-700 dark:text-slate-200">BANORTE M.N.</b> · Cuenta 1180403344 · CLABE 072 320 011804033446</p>
+                            <p><b class="text-slate-700 dark:text-slate-200">BANORTE USD</b> · Cuenta 1181103856 · CLABE 072 320 011811038560</p>
+                        </div>
+                        <p class="mt-3">
+                            No se aceptan pagos en efectivo. Todos los cheques deben usar el nombre de EMBLEMS 3D USA SA DE CV.
+                        </p>
+                    </footer>
                 </div>
-            </form>
+            </article>
         </div>
-    </Modal>
+
+        <SignatureModal
+            :show="acceptModal"
+            title="Firmar cotización"
+            :description="`Autoriza los productos seleccionados de ${quote.folio}.`"
+            :products="quote.products"
+            :initial-approved="selectedIds"
+            :processing="processing"
+            :error="modalError"
+            :currency="currency"
+            @close="acceptModal = false"
+            @confirm="submitAccept"
+        />
+
+        <Teleport to="body">
+            <transition
+                enter-active-class="transition duration-200 ease-out"
+                enter-from-class="opacity-0"
+                leave-active-class="transition duration-150 ease-in"
+                leave-to-class="opacity-0"
+            >
+                <div v-if="rejectModal" class="fixed inset-0 z-[70] flex items-center justify-center p-4">
+                    <div class="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" @click="rejectModal = false"></div>
+                    <div class="relative w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl dark:bg-[#101626]">
+                        <h2 class="text-base font-extrabold text-slate-900 dark:text-white">Rechazar cotización</h2>
+                        <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                            Indica el motivo para que tu asesor pueda ajustar la propuesta.
+                        </p>
+
+                        <div v-if="rejectError" class="mt-4 rounded-xl bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-600 dark:bg-rose-400/10 dark:text-rose-300">
+                            {{ rejectError }}
+                        </div>
+
+                        <textarea
+                            v-model="rejectionReason"
+                            rows="4"
+                            maxlength="500"
+                            class="mt-4 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-700 outline-none transition focus:border-rose-300 focus:ring-4 focus:ring-rose-500/10 dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
+                            placeholder="Motivo del rechazo…"
+                        ></textarea>
+
+                        <div class="mt-4 flex justify-end gap-2">
+                            <button type="button" class="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-600 dark:border-white/10 dark:text-slate-300" @click="rejectModal = false">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white transition hover:bg-rose-700 disabled:opacity-60"
+                                :disabled="rejectProcessing || rejectionReason.trim().length < 5"
+                                @click="submitReject"
+                            >
+                                <i v-if="rejectProcessing" class="fa-solid fa-circle-notch fa-spin"></i>
+                                Enviar rechazo
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </transition>
+        </Teleport>
+    </AppLayout>
 </template>
-<script>
 
-import ApplicationLogo from '@/Components/ApplicationLogo.vue';
-import CanvasDraw from '@/Components/MyComponents/CanvasDraw.vue';
-import InputSignature from '@/Components/MyComponents/InputSignature.vue';
-import CancelButton from "@/Components/MyComponents/CancelButton.vue";
-import PrimaryButton from '@/Components/PrimaryButton.vue';
-import InputLabel from "@/Components/InputLabel.vue";
-import InputError from "@/Components/InputError.vue";
-import Modal from "@/Components/Modal.vue";
-import axios from 'axios';
-import { Head } from '@inertiajs/vue3';
-
-export default {
-    data() {
-        return {
-            currentImages: [], // Array to store current image index for each product
-            rejected_razon: null,
-            showSideOptions: false,
-            rejectQuoteModal: false,
-            loading: false,
-            responseOptions: 'Dibujar firma',
-            imagesUrl: [],
-            approvedProducts: !!this.quote.data.quote_acepted ? this.quote.data.approved_products : this.quote.data.products.map(p => p.id),
-            drawerVisible: false,
-            showEarlyPaymentAd: this.quote.data.early_paid_at ? false : true, // Cambia a false para ocultar la tarjeta de pago anticipado
-            drawerSize: '60%', // Tamaño inicial del drawer
-            // offsetX: 23, // Valores por defecto (xl) de canvadrawer para la firma
-            // offsetY: 285, // Valores por defecto (xl) de canvadrawer para la firma
-        };
-    },
-    components: {
-        ApplicationLogo,
-        PrimaryButton,
-        InputSignature,
-        CanvasDraw,
-        CancelButton,
-        InputLabel,
-        InputError,
-        Modal,
-        Head
-    },
-    props: {
-        quote: Object
-    },
-    methods: {
-        async rejectQuote() {
-            this.loading = true;
-            try {
-                const response = await axios.put(route('quotes.reject', this.quote.data.id), { rejected_razon: this.rejected_razon });
-
-                if (response.status == 200) {
-                    this.$notify({
-                        title: 'Éxito',
-                        message: 'Se rechazó la cotización',
-                        type: 'success'
-                    });
-                    location.reload();
-                }
-            } catch (err) {
-                this.$notify({
-                    title: 'Algo salió mal',
-                    message: 'El campo "motivo de rechazo" es obligatorio',
-                    type: 'error'
-                });
-                this.loading = false;
-                console.log(err);
-            }
-        },
-        async sendApproval() {
-            if (this.$refs.canvasDraw?.lineas.length > 0) {
-                await this.$refs.canvasDraw.guardarComoObjetoImagen();
-            } else {
-                await this.$refs.InputSignature.saveImageAsSignature();
-            }
-        },
-        scrollAndOpenDrawer() {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-            setTimeout(() => {
-                this.drawerVisible = true;
-            }, 350);
-        },
-        openImageInNewTab(url) {
-            const newUrl = this.procesarUrlImagen(url);
-            window.open(newUrl, '_blank');
-        },
-        calculateApprovedTotal() {
-            return this.quote.data.products
-                .filter(product => this.approvedProducts?.includes(product.id))
-                .reduce((total, product) => total + (product.pivot.quantity * product.pivot.price), 0);
-        },
-        scrollToOptions() {
-            this.showSideOptions = true;
-            this.$nextTick(() => {
-                this.$refs.sideOptions.scrollIntoView({ behavior: 'smooth' });
-            });
-        },
-        // Método para procesar la URL de la imagen
-        procesarUrlImagen(originalUrl) {
-            // Reemplaza la parte inicial de la URL
-            const nuevaUrl = originalUrl?.replace('https://clientes-emblems3d.dtw.com.mx', 'http://www.intranetemblems3d.dtw.com.mx');
-            // const nuevaUrl = originalUrl?.replace('http://localhost:8000', 'http://www.intranetemblems3d.dtw.com.mx'); // para hacer pruebas en local
-            return nuevaUrl;
-        },
-        procesarUrlImagenLocal(originalUrl) {
-            // Reemplaza la parte inicial de la URL
-            // const nuevaUrl = originalUrl.replace('https://clientes-emblems3d.dtw.com.mx', 'http://www.intranetemblems3d.dtw.com.mx');
-            const nuevaUrl = originalUrl?.replace('http://localhost:8000', 'https://clientes-emblems3d.dtw.com.mx');  // para hacer pruebas en local
-            return nuevaUrl;
-        },
-        updateDrawerSize() {
-            const width = window.innerWidth;
-            if (width < 550) {
-                this.drawerSize = "95%"; // sm
-                // this.offsetX = 20;
-                // this.offsetY = 250;
-            } else if (width < 900) {
-                this.drawerSize = "65%"; // md
-                // this.offsetX = 20;
-                // this.offsetY = 425;
-            } else if (width < 1280) {
-                this.drawerSize = "40%"; // lg
-                // this.offsetX = 23;
-                // this.offsetY = 265;
-            } else if (width > 1680) {
-                this.drawerSize = "25%"; // lg
-                // this.offsetX = 23;
-                // this.offsetY = 265;
-            } else {
-                this.drawerSize = "25%"; // xl
-                // this.offsetX = 23;
-                // this.offsetY = 280;
-            }
-        },
-    },
-    mounted() {
-        // Ajustar tamaño del drawer de element-plus
-        this.updateDrawerSize(); // Actualiza tamaño al cargar
-        window.addEventListener("resize", this.updateDrawerSize);
-
-        // Initialize currentImages array with default values for each product
-        this.currentImages = this.quote.data.products.map(() => 0);
-    },
-    beforeUnmount() {
-        window.removeEventListener("resize", this.updateDrawerSize);
-    },
+<style scoped>
+@media print {
+    .no-print {
+        display: none !important;
+    }
+    .quote-paper {
+        border: none !important;
+        box-shadow: none !important;
+    }
+    :global(body) {
+        background: #fff !important;
+    }
 }
-</script>
+</style>

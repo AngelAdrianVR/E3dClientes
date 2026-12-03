@@ -2,44 +2,52 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CatalogProduct;
-use App\Models\CatalogProductCompany;
-use App\Models\CompanyBranch;
-use Illuminate\Http\Request;
+use App\Http\Resources\ProductResource;
+use App\Models\Product;
+use App\Services\BranchCatalog;
 
 class CatalogProductCompanyController extends Controller
 {
-    public function index()
+    public function __construct(private BranchCatalog $catalog)
     {
-        $catalog_products_company = CatalogProductCompany::with('catalogProduct.media')
-            ->where('company_id', auth()->id())
-            ->latest()
-            ->get(['id', 'new_date', 'new_price', 'new_currency', 'catalog_product_id', 'company_id']);
-
-        return inertia('CatalogProductCompany/Index', compact('catalog_products_company'));
     }
 
-    public function show(CatalogProductCompany $catalog_product_company)
+    public function index()
     {
-        $catalog_product_company->load('catalogProduct.media');
+        $branchId = auth()->id();
 
-        return inertia('CatalogProductCompany/Show', compact('catalog_product_company'));
+        return inertia('CatalogProductCompany/Index', [
+            'products' => ProductResource::collection($this->catalog->products($branchId))->resolve(),
+            'suggested_products' => ProductResource::collection($this->catalog->suggestions($branchId, 8))->resolve(),
+        ]);
+    }
+
+    public function show(Product $product)
+    {
+        $branchId = auth()->id();
+
+        abort_unless($this->catalog->hasAccess($product, $branchId), 403);
+
+        $this->catalog->loadRelations($product, $branchId);
+
+        return inertia('CatalogProductCompany/Show', [
+            'product' => ProductResource::make($product)->resolve(),
+        ]);
     }
 
     public function getSuggested()
     {
-        $branch = CompanyBranch::find(auth()->id());
-        $suggested_array = $branch->company['suggested_products'];
-        $suggested_products = CatalogProduct::with('media')->whereIn('id', $suggested_array)->get(['id', 'name', 'brand'])->take(30);
-
-        return response()->json(compact('suggested_products'));
+        return response()->json([
+            'suggested_products' => ProductResource::collection(
+                $this->catalog->suggestions(auth()->id(), 20)
+            )->resolve(),
+        ]);
     }
 
     public function fetchAll()
     {
-        $totalProducts = CatalogProductCompany::where('company_id', auth()->id())
-            ->count();
-
-        return response()->json(['items' => $totalProducts]);
+        return response()->json([
+            'items' => $this->catalog->count(auth()->id()),
+        ]);
     }
 }

@@ -2,83 +2,51 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Signature;
+use App\Support\MediaUrl;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Spatie\MediaLibrary\MediaCollections\Models\Media;
 
 class SignatureController extends Controller
 {
-    public function index()
+    public function getSignatures()
     {
-        //
-    }
+        $signatures = auth()->user()
+            ->getMedia('signature')
+            ->map(fn (Media $media) => [
+                ...MediaUrl::payload($media),
+                'url' => MediaUrl::url($media),
+            ])
+            ->values();
 
-    public function create()
-    {
-        //
-    }
-
-    public function store(Request $request)
-    {
-        //
-    }
-
-    public function show(Signature $signature)
-    {
-        //
-    }
-
-    public function edit(Signature $signature)
-    {
-        //
-    }
-
-    public function update(Request $request, Signature $signature)
-    {
-        //
-    }
-
-    public function destroy(Signature $signature)
-    {
-        // return $signature;
-        // Eliminar el archivo
-        Storage::disk('public')->delete($signature->path);
-
-        // Eliminar registro
-        $signature->delete();
+        return response()->json($signatures);
     }
 
     public function saveSignInServer(Request $request)
-    {   
-        if ($request->hasFile('firma')) {
-            $file = $request->file('firma');
+    {
+        $request->validate([
+            'firma' => 'required|image|max:4096',
+        ]);
 
-            // Guardar en storage/app/public/signatures
-            $path = $file->store('signatures', 'public');
+        $media = auth()->user()
+            ->addMediaFromRequest('firma')
+            ->toMediaCollection('signature');
 
-            // Registrar en la base de datos
-            Signature::create([
-                'user_id' => auth()->id(),
-                'path' => $path,
-            ]);
-            
-            return response()->json([
-                'message' => 'Firma guardada correctamente',
-                'url' => Storage::url($path),
-            ]);
-
-        }
-
-        return response()->json(['error' => 'No se recibió ningún archivo'], 400);
+        return response()->json([
+            'message' => 'Firma guardada correctamente',
+            'id' => $media->getKey(),
+            'url' => MediaUrl::url($media),
+        ]);
     }
 
-    public function getSignatures()
+    public function destroy(Media $media)
     {
-        $user_id = auth()->id();
-    
-        // Supongamos que tienes un modelo Firma con campo 'user_id' y 'path'
-        $signarures = Signature::where('user_id', $user_id)->get();
+        abort_unless(
+            $media->model_type === auth()->user()::class && (int) $media->model_id === (int) auth()->id(),
+            403
+        );
 
-        return response()->json($signarures);
+        $media->delete();
+
+        return response()->json(['message' => 'Firma eliminada']);
     }
 }

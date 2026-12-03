@@ -3,26 +3,20 @@
 namespace App\Providers;
 
 use App\Actions\Jetstream\DeleteUser;
-use App\Models\CompanyBranch;
-use Illuminate\Support\ServiceProvider;
-use Laravel\Fortify\Fortify;
+use App\Models\Branch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\ServiceProvider;
+use Laravel\Fortify\Fortify;
 use Laravel\Jetstream\Jetstream;
 
 class JetstreamServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         //
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         $this->configurePermissions();
@@ -30,19 +24,30 @@ class JetstreamServiceProvider extends ServiceProvider
         Jetstream::deleteUsersUsing(DeleteUser::class);
 
         Fortify::authenticateUsing(function (Request $request) {
+            $login = trim((string) $request->input('id'));
 
-            $user = CompanyBranch::where('id', $request->id)->first();
-    
-            if ($user &&
-                Hash::check($request->password, $user->password)) {
-                return $user;
+            if ($login === '') {
+                return null;
             }
+
+            $branch = Branch::where('client_number', $login)->first();
+
+            if (! $branch && ctype_digit($login)) {
+                $branch = Branch::find((int) $login);
+            }
+
+            if (! $branch || ! $branch->password) {
+                return null;
+            }
+
+            if ($branch->status !== 'Cliente') {
+                return null;
+            }
+
+            return Hash::check((string) $request->input('password'), $branch->password) ? $branch : null;
         });
     }
 
-    /**
-     * Configure the permissions that are available within the application.
-     */
     protected function configurePermissions(): void
     {
         Jetstream::defaultApiTokenPermissions(['read']);

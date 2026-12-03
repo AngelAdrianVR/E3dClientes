@@ -6,6 +6,20 @@
     display: none;
 }
 
+@layer base {
+    html {
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-[#f4f6fb] text-slate-800;
+    }
+
+    ::selection {
+        @apply bg-[#d90537]/15 text-slate-900;
+    }
+}
+
 @layer utilities{
     .bg-primary {
         background-color: #D90537;

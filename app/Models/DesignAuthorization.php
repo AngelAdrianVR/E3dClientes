@@ -12,36 +12,76 @@ class DesignAuthorization extends Model implements HasMedia
 {
     use HasFactory, InteractsWithMedia;
 
+    protected $table = 'design_authorizations';
+
     protected $fillable = [
+        'design_order_id',
         'version',
-        'name',
-        'color',
+        'product_name',
+        'product_type',
         'material',
-        'engrave_method',
-        'logistic',
-        'quantity',
-        'authorized_at',
+        'color',
+        'pantone',
+        'pantone_color',
+        'dimensions',
+        'production_methods',
+        'specifications',
+        'logistic_details',
+        'delivery_time',
+        'minimum_volume',
+        'printing_tooling_cost',
+        'injection_tooling_cost',
+        'unit_price',
+        'freight_cost',
         'responded_at',
-        'design_accepted',
-        'rejected_razon',
+        'is_accepted',
+        'rejection_reason',
+        'authorizer_name',
+        'authorized_at',
         'seller_id',
-        'company_branch_id',
+        'branch_id',
         'contact_id',
     ];
 
     protected $casts = [
-        'authorized_at' => 'date',
+        'production_methods' => 'array',
+        'is_accepted' => 'boolean',
         'responded_at' => 'datetime',
+        'authorized_at' => 'datetime',
+        'minimum_volume' => 'integer',
+        'printing_tooling_cost' => 'float',
+        'injection_tooling_cost' => 'float',
+        'unit_price' => 'float',
+        'freight_cost' => 'float',
     ];
 
-    //relationships
-    public function seller() :BelongsTo
+    public function registerMediaCollections(): void
     {
-        return $this->belongsTo(User::class);
+        $this->addMediaCollection('signature')->singleFile();
     }
 
-    public function companyBranch() :BelongsTo
+    public function designOrder(): BelongsTo
     {
-        return $this->belongsTo(CompanyBranch::class);
+        return $this->belongsTo(DesignOrder::class, 'design_order_id');
+    }
+
+    public function seller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'seller_id');
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class, 'branch_id');
+    }
+
+    public function contact(): BelongsTo
+    {
+        return $this->belongsTo(Contact::class);
+    }
+
+    public function isPending(): bool
+    {
+        return $this->is_accepted === null;
     }
 }
